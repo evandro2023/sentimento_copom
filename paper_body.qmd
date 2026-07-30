@@ -66,6 +66,8 @@ def carregar_base_selic_cache(docs, path="selic_cache.json"):
 
 def latex_table(df, caption, label, note, float_format="%.3f"):
     """Imprime tabela LaTeX com booktabs e nota threeparttable."""
+    caption = caption.replace("_", "\\_")
+    note = note.replace("_", "\\_")
     if df.empty:
         body = (
             "\\begin{tabular}{ll}\n"
@@ -90,6 +92,84 @@ def latex_table(df, caption, label, note, float_format="%.3f"):
         "\\end{threeparttable}\n"
         "\\end{table}"
     )
+
+
+def cache_status_table():
+    """Resume a cobertura dos artefatos que alimentam os resultados."""
+    arquivos = {
+        "atas_cache.json": "Atas A+B",
+        "selic_cache.json": "Selic SGS 432",
+        "scores_gemini_cache.csv": "Scores Gemini",
+        "scores_claude_cache.csv": "Scores Claude",
+        "scores_openai_cache.csv": "Scores OpenAI",
+    }
+    linhas = []
+    for arquivo, descricao in arquivos.items():
+        path = Path(arquivo)
+        if arquivo.endswith(".csv") and path.exists():
+            n_linhas = len(pd.read_csv(path))
+        elif arquivo.endswith(".json") and path.exists():
+            with path.open(encoding="utf-8") as handle:
+                payload = json.load(handle)
+            n_linhas = len(payload)
+        else:
+            n_linhas = 0
+        linhas.append(
+            {
+                "artefato": arquivo,
+                "conteudo": descricao,
+                "existe": "sim" if path.exists() else "nao",
+                "n_registros": n_linhas,
+            }
+        )
+    return pd.DataFrame(linhas)
+
+
+def tabela_scores_publicacao(tabela):
+    """Seleciona as colunas centrais da tabela analitica final."""
+    colunas = [
+        "nro_reuniao",
+        "data_reuniao",
+        "variacao_selic_pp",
+        "score_gemini",
+        "score_claude",
+        "score_openai",
+        "score_lexico",
+    ]
+    colunas_existentes = [coluna for coluna in colunas if coluna in tabela.columns]
+    return tabela[colunas_existentes].copy() if colunas_existentes else pd.DataFrame()
+
+
+def texto_comparativo_modelos(in_sample, holdout, walk_forward, comparacoes):
+    """Gera uma leitura comparativa curta, sempre baseada nas tabelas calculadas."""
+    if in_sample.empty:
+        return (
+            "> A analise comparativa dos modelos ainda nao pode ser calculada "
+            "porque os caches de scores dos provedores nao estao completos."
+        )
+
+    linhas = []
+    if "r2_ajustado" in in_sample:
+        melhor_in = in_sample.sort_values("r2_ajustado", ascending=False).iloc[0]
+        linhas.append(
+            f"No exercicio in-sample, o maior R² ajustado e de `{melhor_in['modelo']}`."
+        )
+    if not holdout.empty:
+        melhor_holdout = holdout.sort_values("rmse").iloc[0]
+        linhas.append(
+            f"No holdout das ultimas seis reunioes, o menor RMSE e de `{melhor_holdout['modelo']}`."
+        )
+    if not walk_forward.empty:
+        melhor_wf = walk_forward.sort_values("rmse").iloc[0]
+        linhas.append(
+            f"No walk-forward, o menor RMSE medio e de `{melhor_wf['modelo']}`."
+        )
+    if not comparacoes.empty and "diferenca_robusta_5pct" in comparacoes:
+        robustas = comparacoes[comparacoes["diferenca_robusta_5pct"]]
+        linhas.append(
+            f"Os testes pareados indicam `{len(robustas)}` diferenca(s) de beta robusta(s) a 5%."
+        )
+    return "\n\n".join(linhas)
 ```
 
 \begin{abstract}
@@ -179,6 +259,21 @@ tabela_scores = montar_tabela_scores_provedores(base_selic, documentos_lexico=do
 
 # Resultados
 
+Antes das regressões, a tabela de cobertura dos caches documenta quais artefatos alimentam a análise. A regra de ouro permanece: se algum cache ainda não existe, a célula reporta essa ausência em vez de preencher números manualmente.
+
+```{python}
+#| label: tabela-cobertura-caches
+#| output: asis
+
+latex_table(
+    cache_status_table(),
+    "Cobertura dos caches usados no paper",
+    "tbl:cobertura-caches",
+    "A coluna n_registros e calculada diretamente dos arquivos locais no momento do render.",
+    float_format="%.0f",
+)
+```
+
 ```{python}
 #| label: calcular-resultados
 #| include: false
@@ -198,6 +293,24 @@ else:
     tabela_comparacoes = comparar_betas_modelos(tabela_scores)
 ```
 
+## Tabela analítica final
+
+A tabela analítica final mostra a base efetivamente usada nas regressões: data da reunião, variação da Selic, scores dos três LLMs e baseline léxico. Ela é a tabela central do projeto, pois concentra todos os indicadores comparativos antes da calibração.
+
+```{python}
+#| label: tabela-scores
+#| output: asis
+
+latex_table(
+    tabela_scores_publicacao(tabela_scores),
+    "Tabela analitica final: Selic e scores por modelo",
+    "tbl:tabela-scores",
+    "Os scores dos LLMs vêm dos caches CSV; o baseline lexico e calculado instantaneamente a partir do texto A+B.",
+)
+```
+
+## Calibração in-sample
+
 ```{python}
 #| label: tabela-in-sample
 #| output: asis
@@ -209,6 +322,8 @@ latex_table(
     "A variavel dependente e a variacao da meta Selic em pontos percentuais. O baseline lexico aparece apenas nas tabelas, nao nos graficos.",
 )
 ```
+
+## Robustez fora da amostra
 
 ```{python}
 #| label: tabela-holdout
@@ -234,6 +349,8 @@ latex_table(
 )
 ```
 
+## Diferença estatística entre modelos
+
 ```{python}
 #| label: tabela-comparacoes
 #| output: asis
@@ -245,6 +362,22 @@ latex_table(
     "A diferenca e estimada por interacao em dados empilhados, com erros clusterizados por reuniao.",
 )
 ```
+
+## Análise comparativa
+
+```{python}
+#| label: analise-comparativa-modelos
+#| output: asis
+
+display(Markdown(texto_comparativo_modelos(
+    tabela_in_sample,
+    tabela_holdout,
+    tabela_walk_forward,
+    tabela_comparacoes,
+)))
+```
+
+## Figuras
 
 ```{python}
 #| label: gerar-graficos
