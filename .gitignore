@@ -6,3 +6,4 @@
 .matplotlib_cache/
 key*.txt
 *.key
+*.egg-info/

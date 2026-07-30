@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -117,14 +118,17 @@ Ata:
 
 
 def criar_gemini_tom_ata(
-    model: str = "gemini-flash-lite-latest",
+    model: str | None = None,
     temperature: float = 0,
     api_key: str | None = None,
 ):
     """Cria o Gemini com saida estruturada TomAta, sem parsing textual fragil."""
     load_dotenv(dotenv_path=Path(".env"))
 
-    kwargs = {"model": model, "temperature": temperature}
+    kwargs = {
+        "model": model or os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest"),
+        "temperature": temperature,
+    }
     if api_key is not None:
         kwargs["api_key"] = api_key
 
