@@ -1,0 +1,38 @@
+prompt 01
+
+Ola Claude. Estou começando um projeto de pesquisa em Python nesta pasta. O objetivo é construir um Índice de Tom das atas do Copom (escala -3 a +3, hawkish/dovish) calibrado na variação da Selic, usando três LLMs em paralelo (Gemini, Claude,
+OpenAI) e um baseline léxico, entregue como um paper em Quarto.
+
+Crie:
+1. Um CLAUDE.md com o briefing: objetivo, fontes (API do Copom no bcb.gov.br e
+   série SGS 432 da Selic), metodologia CRISP-DM e a REGRA DE OURO: nunca
+   inventar número — todo valor citado vem de uma célula que roda.
+2. Um .gitignore para Python/Quarto (.venv/, .quarto/, *_files/, .env, __pycache__/).
+3. Um requirements.txt (deixe vazio por enquanto; vamos preencher no próximo passo).
+
+Me mostre a árvore e o CLAUDE.md
+
+
+Prompt 02
+Preencha o requirements.txt com o que o pipeline precisa:
+- adaptadores LangChain dos três provedores: langchain, langchain-google-genai,
+  langchain-anthropic, langchain-openai
+- pydantic (saída estruturada)
+- requests e beautifulsoup4 (coleta e limpeza das atas do BCB)
+- pandas, numpy
+- statsmodels e scikit-learn (calibração OLS com inferência)
+- plotnine (gráficos estilo ggplot)
+- jupyter (para o Quarto renderizar Python)
+
+Crie um .env.example com GOOGLE_API_KEY, ANTHROPIC_API_KEY e OPENAI_API_KEY.
+Explique como criar o .venv e instalar.
+
+
+Prompt 03
+Crie um módulo de coleta das atas do Copom usando a API pública do BCB:
+- lista:    https://www.bcb.gov.br/api/servico/sitebcb/copom/atas
+- detalhes: https://www.bcb.gov.br/api/servico/sitebcb/copom/atas_detalhes
+Para cada reunião a partir da 232, baixe o HTML da ata, limpe com BeautifulSoup
+(remova tags <sup>, <script>, <style>, notas de rodapé e normalize espaços) e
+guarde como um Document do LangChain com metadados nro_reuniao e data.
+Use requests com Retry e backoff exponencial. Comente em português.

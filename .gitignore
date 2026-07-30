@@ -1,0 +1,8 @@
+.venv/
+.quarto/
+*_files/
+.env
+**pycache**/
+.matplotlib_cache/
+key*.txt
+*.key

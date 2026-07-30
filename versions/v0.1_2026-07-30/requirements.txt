@@ -1,0 +1,14 @@
+langchain
+langchain-google-genai
+langchain-anthropic
+langchain-openai
+pydantic
+requests
+beautifulsoup4
+pandas
+numpy
+statsmodels
+scikit-learn
+plotnine
+jupyter
+python-dotenv
