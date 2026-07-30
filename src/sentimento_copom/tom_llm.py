@@ -122,7 +122,7 @@ def criar_gemini_tom_ata(
     api_key: str | None = None,
 ):
     """Cria o Gemini com saida estruturada TomAta, sem parsing textual fragil."""
-    load_dotenv()
+    load_dotenv(dotenv_path=Path(".env"))
 
     kwargs = {"model": model, "temperature": temperature}
     if api_key is not None:
@@ -138,7 +138,7 @@ def criar_claude_tom_ata(
     api_key: str | None = None,
 ):
     """Cria o Claude com saida estruturada TomAta, sem parsing textual fragil."""
-    load_dotenv()
+    load_dotenv(dotenv_path=Path(".env"))
 
     kwargs = {
         "model_name": model,
@@ -158,7 +158,7 @@ def criar_openai_tom_ata(
     api_key: str | None = None,
 ):
     """Cria o OpenAI com saida estruturada TomAta via tool calling nativo."""
-    load_dotenv()
+    load_dotenv(dotenv_path=Path(".env"))
 
     kwargs = {"model": model, "temperature": temperature}
     if api_key is not None:
