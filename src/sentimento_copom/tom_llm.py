@@ -423,16 +423,14 @@ def mensagens_claude_tom_ata(texto_ata: str) -> list[SystemMessage | HumanMessag
 def montar_tabela_scores_provedores(
     base_reunioes_selic: pd.DataFrame,
     documentos_lexico: Iterable[Document] | None = None,
-    gemini_cache_path: Path | str = SCORES_GEMINI_CACHE,
     claude_cache_path: Path | str = SCORES_CLAUDE_CACHE,
     openai_cache_path: Path | str = SCORES_OPENAI_CACHE,
 ) -> pd.DataFrame:
-    """Monta tabela unica com Selic, LLMs e baseline lexico opcional."""
+    """Monta tabela unica com Selic, LLMs ativos e baseline lexico opcional."""
     colunas_base = ["nro_reuniao", "data_reuniao", "variacao_selic_pp"]
     tabela = base_reunioes_selic[colunas_base].copy()
 
     caches = {
-        "score_gemini": Path(gemini_cache_path),
         "score_claude": Path(claude_cache_path),
         "score_openai": Path(openai_cache_path),
     }

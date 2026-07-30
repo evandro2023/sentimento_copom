@@ -12,7 +12,6 @@ import statsmodels.api as sm
 
 COLUNA_Y = "variacao_selic_pp"
 COLUNAS_SCORE = {
-    "gemini": "score_gemini",
     "claude": "score_claude",
     "openai": "score_openai",
     "lexico": "score_lexico",

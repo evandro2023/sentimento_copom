@@ -10,6 +10,17 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/), e o
 
 Cada release deve ter um snapshot em `versions/vX.Y_AAAA-MM-DD/`.
 
+## [0.2] - 2026-07-30
+
+### Alterado
+
+- Escopo operacional da rodada atual limitado a Claude e OpenAI, mantendo Gemini fora da comparação padrão até a resolução de quota/acesso no Google.
+- Tabelas, calibração e gráficos ajustados para comparar os dois LLMs ativos, preservando o baseline léxico como referência metodológica.
+
+### Snapshot
+
+- `versions/v0.2_2026-07-30/`
+
 ## [0.1] - 2026-07-30
 
 ### Adicionado
@@ -27,4 +38,3 @@ Cada release deve ter um snapshot em `versions/vX.Y_AAAA-MM-DD/`.
 ### Snapshot
 
 - `versions/v0.1_2026-07-30/`
-

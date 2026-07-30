@@ -1,0 +1,29 @@
+---
+lang: pt-BR
+bibliography: referencias.bib
+format:
+  pdf:
+    output-file: paper_publico.pdf
+    pdf-engine: lualatex
+    documentclass: article
+    papersize: a4
+    number-sections: true
+    colorlinks: true
+    include-in-header:
+      text: |
+        \usepackage{booktabs}
+        \usepackage{threeparttable}
+        \usepackage{graphicx}
+        \usepackage{float}
+        \usepackage{geometry}
+        \geometry{margin=2.5cm}
+execute:
+  echo: false
+  warning: false
+  message: false
+  error: false
+jupyter: python3
+---
+
+{{< include paper_body.qmd >}}
+

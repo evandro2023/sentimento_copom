@@ -28,17 +28,15 @@ from plotnine import (
 
 
 PROVEDORES_LLM = {
-    "gemini": "Gemini",
     "claude": "Claude",
     "openai": "OpenAI",
 }
 
 # Paleta curta inspirada no estilo visual da Análise Macro: azul institucional,
-# vermelho escuro e amarelo/dourado para contraste entre séries.
+# vermelho escuro e azul para contraste entre séries.
 PALETA_ANALISE_MACRO = {
-    "Gemini": "#282f6b",
     "Claude": "#b22200",
-    "OpenAI": "#eace3f",
+    "OpenAI": "#282f6b",
 }
 
 
@@ -147,7 +145,7 @@ def preparar_zscore_tom(tabela_scores: pd.DataFrame) -> pd.DataFrame:
 
 
 def preparar_scores_llm_long(tabela_scores: pd.DataFrame) -> pd.DataFrame:
-    """Transforma score_gemini/claude/openai para formato longo."""
+    """Transforma score_claude/score_openai para formato longo."""
     colunas = ["nro_reuniao", "data_reuniao", *score_columns_llm()]
     dados = tabela_scores[colunas].copy()
     dados["data_reuniao"] = pd.to_datetime(dados["data_reuniao"])

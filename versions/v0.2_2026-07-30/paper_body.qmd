@@ -1,0 +1,428 @@
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+\includegraphics[width=0.28\textwidth]{assets/logo_forum_celso_furtado_pb.png}
+\vspace{1.5cm}
+
+{\LARGE\bfseries Índice de Tom das Atas do Copom \par}
+\vspace{0.35cm}
+{\large LLMs, baseline léxico e calibração na variação da Selic \par}
+\vspace{1.0cm}
+{\large Projeto Sentimento Copom \par}
+\vfill
+{\large \today \par}
+\end{titlepage}
+
+```{python}
+#| label: setup
+#| include: false
+
+# Configuracao geral dos chunks Python. O caminho src permite importar o pacote
+# local sem depender de instalacao editavel no ambiente do Quarto.
+import json
+import sys
+from pathlib import Path
+
+import pandas as pd
+from IPython.display import Markdown, display
+from langchain_core.documents import Document
+
+sys.path.insert(0, "src")
+
+from sentimento_copom.calibracao import (
+    avaliar_holdout_modelos,
+    avaliar_robustez,
+    avaliar_walk_forward_modelos,
+    calibrar_modelos_ols,
+    comparar_betas_modelos,
+)
+from sentimento_copom.coleta_copom import documentos_do_cache_atas
+from sentimento_copom.graficos import salvar_graficos_silencioso
+from sentimento_copom.tom_llm import montar_tabela_scores_provedores
+
+
+def carregar_documentos_cache(path="atas_cache.json"):
+    """Carrega atas A+B do cache permanente, se ele existir."""
+    cache_path = Path(path)
+    if not cache_path.exists():
+        return []
+    with cache_path.open(encoding="utf-8") as arquivo:
+        return documentos_do_cache_atas(json.load(arquivo))
+
+
+def carregar_base_selic_cache(docs, path="selic_cache.json"):
+    """Reconstrói a base Selic a partir do cache local, sem chamar APIs."""
+    if not docs or not Path(path).exists():
+        return pd.DataFrame(
+            columns=["nro_reuniao", "data_reuniao", "selic_meta", "variacao_selic_pp"]
+        )
+
+    from sentimento_copom.coleta_copom import alinhar_selic_por_reuniao, normalizar_selic_sgs
+
+    with Path(path).open(encoding="utf-8") as arquivo:
+        selic = normalizar_selic_sgs(json.load(arquivo))
+    return alinhar_selic_por_reuniao(docs, selic)
+
+
+def latex_table(df, caption, label, note, float_format="%.3f"):
+    """Imprime tabela LaTeX com booktabs e nota threeparttable."""
+    caption = caption.replace("_", "\\_")
+    note = note.replace("_", "\\_")
+    if df.empty:
+        body = (
+            "\\begin{tabular}{ll}\n"
+            "\\toprule\n"
+            "Status & Observacao \\\\\n"
+            "\\midrule\n"
+            "Sem dados & Execute os chunks de coleta/scoring para preencher os caches. \\\\\n"
+            "\\bottomrule\n"
+            "\\end{tabular}"
+        )
+    else:
+        body = df.to_latex(index=False, escape=True, float_format=float_format)
+    print(
+        "\\begin{table}[H]\\centering\n"
+        "\\begin{threeparttable}\n"
+        f"\\caption{{{caption}}}\n"
+        f"\\label{{{label}}}\n"
+        f"{body}\n"
+        "\\begin{tablenotes}[flushleft]\n"
+        f"\\footnotesize\\item Nota: {note}\n"
+        "\\end{tablenotes}\n"
+        "\\end{threeparttable}\n"
+        "\\end{table}"
+    )
+
+
+def cache_status_table():
+    """Resume a cobertura dos artefatos que alimentam os resultados."""
+    arquivos = {
+        "atas_cache.json": "Atas A+B",
+        "selic_cache.json": "Selic SGS 432",
+        "scores_claude_cache.csv": "Scores Claude",
+        "scores_openai_cache.csv": "Scores OpenAI",
+    }
+    linhas = []
+    for arquivo, descricao in arquivos.items():
+        path = Path(arquivo)
+        if arquivo.endswith(".csv") and path.exists():
+            n_linhas = len(pd.read_csv(path))
+        elif arquivo.endswith(".json") and path.exists():
+            with path.open(encoding="utf-8") as handle:
+                payload = json.load(handle)
+            n_linhas = len(payload)
+        else:
+            n_linhas = 0
+        linhas.append(
+            {
+                "artefato": arquivo,
+                "conteudo": descricao,
+                "existe": "sim" if path.exists() else "nao",
+                "n_registros": n_linhas,
+            }
+        )
+    return pd.DataFrame(linhas)
+
+
+def tabela_scores_publicacao(tabela):
+    """Seleciona as colunas centrais da tabela analitica final."""
+    colunas = [
+        "nro_reuniao",
+        "data_reuniao",
+        "variacao_selic_pp",
+        "score_claude",
+        "score_openai",
+        "score_lexico",
+    ]
+    colunas_existentes = [coluna for coluna in colunas if coluna in tabela.columns]
+    return tabela[colunas_existentes].copy() if colunas_existentes else pd.DataFrame()
+
+
+def texto_comparativo_modelos(in_sample, holdout, walk_forward, comparacoes):
+    """Gera uma leitura comparativa curta, sempre baseada nas tabelas calculadas."""
+    if in_sample.empty:
+        return (
+            "> A analise comparativa dos modelos ainda nao pode ser calculada "
+            "porque os caches de scores dos provedores nao estao completos."
+        )
+
+    modelos_llm = ["claude", "openai"]
+    in_sample_llm = in_sample[in_sample["modelo"].isin(modelos_llm)].copy()
+    holdout_llm = holdout[holdout["modelo"].isin(modelos_llm)].copy() if not holdout.empty else holdout
+    walk_forward_llm = (
+        walk_forward[walk_forward["modelo"].isin(modelos_llm)].copy()
+        if not walk_forward.empty
+        else walk_forward
+    )
+
+    linhas = []
+    if "r2_ajustado" in in_sample_llm and not in_sample_llm.empty:
+        melhor_in = in_sample_llm.sort_values("r2_ajustado", ascending=False).iloc[0]
+        linhas.append(
+            f"Entre os LLMs ativos, o maior R² ajustado in-sample e de `{melhor_in['modelo']}`."
+        )
+    if not holdout_llm.empty:
+        melhor_holdout = holdout_llm.sort_values("rmse").iloc[0]
+        linhas.append(
+            f"No holdout das ultimas seis reunioes, o menor RMSE entre LLMs e de `{melhor_holdout['modelo']}`."
+        )
+    if not walk_forward_llm.empty:
+        melhor_wf = walk_forward_llm.sort_values("rmse").iloc[0]
+        linhas.append(
+            f"No walk-forward, o menor RMSE medio entre LLMs e de `{melhor_wf['modelo']}`."
+        )
+    if not comparacoes.empty and "diferenca_robusta_5pct" in comparacoes:
+        pares_llm = comparacoes["modelo_base"].isin(modelos_llm) & comparacoes[
+            "modelo_comparado"
+        ].isin(modelos_llm)
+        robustas = comparacoes[pares_llm & comparacoes["diferenca_robusta_5pct"]]
+        linhas.append(
+            f"O teste pareado entre Claude e OpenAI indica `{len(robustas)}` diferenca(s) de beta robusta(s) a 5%."
+        )
+    return "\n\n".join(linhas)
+```
+
+\begin{abstract}
+Este artigo apresenta um pipeline reprodutivel para construir um Indice de Tom das atas do Copom em escala de -3 a +3, em que valores negativos indicam comunicacao dovish e valores positivos indicam comunicacao hawkish. A rodada atual compara dois modelos de linguagem de grande escala, Claude e OpenAI, contra um baseline lexico em portugues. A calibracao empirica relaciona o tom de cada ata a variacao da meta Selic por meio de regressao OLS, complementada por exercicios de robustez in-sample, holdout temporal e walk-forward. A regra de ouro do projeto e que nenhum numero substantivo seja citado sem ter sido produzido por uma celula executavel.
+\end{abstract}
+
+# Introdução
+
+A comunicacao de bancos centrais contem informacao relevante sobre diagnostico macroeconomico, riscos inflacionarios, expectativas e orientacao futura da politica monetaria. No caso brasileiro, as atas do Comite de Politica Monetaria (Copom) documentam a leitura do Banco Central do Brasil sobre a conjuntura e ajudam a interpretar a funcao de reacao da autoridade monetaria.
+
+O objetivo deste projeto e transformar as atas do Copom em um indice quantitativo de tom, calibrado na variacao da meta Selic. Nesta rodada, o indice e estimado a partir de dois LLMs em paralelo, Claude e OpenAI, e comparado a um baseline lexico pequeno, propositalmente simples. Essa comparacao separa o ganho potencial de modelos semanticos modernos do piso metodologico associado a dicionarios economico-financeiros.
+
+# Revisão da Literatura
+
+A literatura de analise textual em economia e financas mostra que dicionarios genericos podem ser inadequados para dominios especializados. @loughranmcdonald2011 demonstram esse ponto para documentos financeiros, motivando dicionarios adaptados ao contexto. Em politica monetaria, abordagens de dicionario e de conteudo textual tambem sao usadas para extrair sinais de atas, comunicados e discursos de bancos centrais, como no espirito de @apelgrimaldi2012.
+
+Este trabalho segue essa tradicao, mas substitui parte da classificacao manual por LLMs com saida estruturada. O baseline lexico permanece no desenho como referencia conservadora: se um LLM nao superar um dicionario pequeno e transparente, sua contribuicao empirica fica limitada.
+
+# Metodologia e Dados
+
+As atas sao coletadas pela API publica de documentos do Copom [@bcbcopomapi]. A meta Selic e obtida pela serie SGS 432 do Banco Central do Brasil [@bcbsgs432]. A metodologia operacional segue o ciclo CRISP-DM [@crispdm2000]: entendimento do problema, entendimento dos dados, preparacao, modelagem, avaliacao e entrega do paper.
+
+O texto de cada ata e limpo com BeautifulSoup, removendo tags sem conteudo analitico e normalizando espacos. Para evitar vazamento da decisao ja anunciada, o scoring usa apenas as secoes A e B, que concentram conjuntura, cenarios e balanço de riscos, parando antes da secao C.
+
+```{python}
+#| label: carregar-dados
+#| include: false
+
+# Este chunk não chama APIs externas. Ele apenas lê caches locais produzidos
+# pelos módulos de coleta e scoring. Se os caches ainda não existirem, as
+# tabelas seguintes renderizam uma nota de ausência de dados.
+docs = carregar_documentos_cache()
+base_selic = carregar_base_selic_cache(docs)
+tabela_scores = montar_tabela_scores_provedores(base_selic, documentos_lexico=docs)
+```
+
+# Implementação
+
+O pipeline foi implementado em quatro camadas:
+
+1. `coleta_copom.py`: coleta atas, recorta secoes A+B, cacheia textos e alinha a Selic.
+2. `tom_llm.py`: define o schema `TomAta`, instrucoes de sistema, loops de inferencia e baseline lexico.
+3. `calibracao.py`: estima OLS, holdout, walk-forward e testes de diferenca entre betas.
+4. `graficos.py`: gera graficos em `plotnine`, excluindo o baseline das figuras.
+
+Os chunks abaixo documentam o fluxo computacional principal. Em uso normal, primeiro sao preenchidos `atas_cache.json`, `selic_cache.json` e `scores_{claude,openai}_cache.csv`. Depois, o paper apenas reusa esses artefatos.
+
+```{python}
+#| label: exemplo-coleta
+#| eval: false
+
+# Coleta incremental: só chama o BCB para reuniões inéditas.
+from sentimento_copom.coleta_copom import (
+    coletar_base_reunioes_selic,
+    coletar_documentos_copom_com_cache,
+)
+
+docs = coletar_documentos_copom_com_cache()
+base_selic = coletar_base_reunioes_selic()
+```
+
+```{python}
+#| label: exemplo-scoring
+#| eval: false
+
+# Scoring incremental: só chama cada LLM para atas fora do cache correspondente.
+from sentimento_copom.tom_llm import (
+    pontuar_atas_claude_com_cache,
+    pontuar_atas_openai_com_cache,
+)
+
+scores_claude = pontuar_atas_claude_com_cache(docs)
+scores_openai = pontuar_atas_openai_com_cache(docs)
+```
+
+```{python}
+#| label: exemplo-tabela-final
+#| eval: false
+
+# Tabela analítica final: Selic, scores dos dois LLMs ativos e baseline léxico.
+from sentimento_copom.tom_llm import montar_tabela_scores_provedores
+
+tabela_scores = montar_tabela_scores_provedores(base_selic, documentos_lexico=docs)
+```
+
+# Resultados
+
+Antes das regressões, a tabela de cobertura dos caches documenta quais artefatos alimentam a análise. A regra de ouro permanece: se algum cache ainda não existe, a célula reporta essa ausência em vez de preencher números manualmente.
+
+```{python}
+#| label: tabela-cobertura-caches
+#| output: asis
+
+latex_table(
+    cache_status_table(),
+    "Cobertura dos caches usados no paper",
+    "tbl:cobertura-caches",
+    "A coluna n_registros e calculada diretamente dos arquivos locais no momento do render.",
+    float_format="%.0f",
+)
+```
+
+```{python}
+#| label: calcular-resultados
+#| include: false
+
+# Todas as tabelas abaixo são calculadas a partir de tabela_scores. Quando os
+# scores reais ainda não existem, os data frames ficam vazios e a tabela LaTeX
+# explicita essa condição.
+if tabela_scores.empty:
+    tabela_in_sample = pd.DataFrame()
+    tabela_holdout = pd.DataFrame()
+    tabela_walk_forward = pd.DataFrame()
+    tabela_comparacoes = pd.DataFrame()
+else:
+    tabela_in_sample = calibrar_modelos_ols(tabela_scores)
+    tabela_holdout = avaliar_holdout_modelos(tabela_scores)
+    tabela_walk_forward = avaliar_walk_forward_modelos(tabela_scores)
+    tabela_comparacoes = comparar_betas_modelos(tabela_scores)
+```
+
+## Tabela analítica final
+
+A tabela analítica final mostra a base efetivamente usada nas regressões: data da reunião, variação da Selic, scores dos dois LLMs ativos e baseline léxico. Ela é a tabela central do projeto, pois concentra todos os indicadores comparativos antes da calibração.
+
+```{python}
+#| label: tabela-scores
+#| output: asis
+
+latex_table(
+    tabela_scores_publicacao(tabela_scores),
+    "Tabela analitica final: Selic e scores por modelo",
+    "tbl:tabela-scores",
+    "Os scores dos LLMs vêm dos caches CSV; o baseline lexico e calculado instantaneamente a partir do texto A+B.",
+)
+```
+
+## Calibração in-sample
+
+```{python}
+#| label: tabela-in-sample
+#| output: asis
+
+latex_table(
+    tabela_in_sample,
+    "Calibracao OLS in-sample por modelo",
+    "tbl:in-sample",
+    "A variavel dependente e a variacao da meta Selic em pontos percentuais. O baseline lexico aparece apenas nas tabelas, nao nos graficos.",
+)
+```
+
+## Robustez fora da amostra
+
+```{python}
+#| label: tabela-holdout
+#| output: asis
+
+latex_table(
+    tabela_holdout,
+    "Desempenho fora da amostra: holdout das ultimas seis reunioes",
+    "tbl:holdout",
+    "Alpha e beta sao estimados apenas no treino; RMSE e MAE sao calculados nas seis reunioes finais.",
+)
+```
+
+```{python}
+#| label: tabela-walk-forward
+#| output: asis
+
+latex_table(
+    tabela_walk_forward,
+    "Desempenho fora da amostra: walk-forward com janela expansiva",
+    "tbl:walk-forward",
+    "Cada previsao usa apenas atas anteriores a reuniao prevista, com treino minimo de 20 atas.",
+)
+```
+
+## Diferença estatística entre modelos
+
+```{python}
+#| label: tabela-comparacoes
+#| output: asis
+
+latex_table(
+    tabela_comparacoes,
+    "Teste de diferenca entre betas dos modelos",
+    "tbl:comparacoes",
+    "A diferenca e estimada por interacao em dados empilhados, com erros clusterizados por reuniao.",
+)
+```
+
+## Análise comparativa
+
+```{python}
+#| label: analise-comparativa-modelos
+#| output: asis
+
+display(Markdown(texto_comparativo_modelos(
+    tabela_in_sample,
+    tabela_holdout,
+    tabela_walk_forward,
+    tabela_comparacoes,
+)))
+```
+
+## Figuras
+
+```{python}
+#| label: gerar-graficos
+#| include: false
+
+# Os graficos são salvos em PNG para inclusao no PDF. O baseline fica fora das
+# figuras por desenho metodologico.
+if not tabela_scores.empty and not tabela_in_sample.empty:
+    caminhos_graficos = salvar_graficos_silencioso(
+        tabela_scores=tabela_scores,
+        tabela_calibracao=tabela_in_sample,
+        diretorio_saida="figures",
+    )
+else:
+    caminhos_graficos = {}
+```
+
+```{python}
+#| label: incluir-graficos
+#| output: asis
+
+if caminhos_graficos:
+    print("![Índice de Tom calibrado em p.p.](figures/indice_tom_calibrado_pp.png){#fig:indice-tom width=90%}")
+    print("")
+    print("![Z-score do tom por modelo](figures/zscore_tom_comunicacao.png){#fig:zscore-tom width=90%}")
+else:
+    display(Markdown("> Graficos nao gerados porque os caches de scores ainda nao estao completos."))
+```
+
+O exercicio walk-forward reduz a dependencia de uma unica janela final. Um holdout nas ultimas seis reunioes e util, mas pode coincidir com uma janela excepcionalmente calma ou excepcionalmente turbulenta. Nesse caso, um modelo pode parecer superior apenas porque seu viés se ajusta melhor aquele regime especifico. No walk-forward, cada ata e prevista usando apenas informacao disponivel ate a reuniao anterior, e as metricas agregam erros ao longo de diferentes fases do ciclo monetario. Isso mitiga o viés de selecionar uma unica janela de teste.
+
+# Próximos Passos
+
+Os proximos passos sao: reintegrar o Gemini quando a quota/acesso do projeto Google estiver regularizada, revisar manualmente casos de grande divergencia entre Claude e OpenAI, testar variantes de prompt, avaliar transformacoes alternativas da variacao da Selic e documentar sensibilidade do indice ao recorte textual.
+
+# Conclusão
+
+O projeto estrutura um pipeline transparente para transformar comunicacao textual do Copom em uma medida quantitativa comparavel entre provedores. A combinacao de cache incremental, saida estruturada, baseline lexico e validacao fora da amostra reduz fragilidade operacional e melhora a auditabilidade do exercicio.
+
+# Referências
